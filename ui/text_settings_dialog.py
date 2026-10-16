@@ -294,6 +294,14 @@ class TextStyleManager:
 
         # UI Components - Panel derecho (Fuente)
         self.font_family_list: Optional[ft.ListView] = None
+        self.font_filter_field: Optional[ft.TextField] = None
+        self.btn_clear_font_filter: Optional[ft.IconButton] = None
+        # Snapshot de la selección previa al filtrar (para restaurar si no se elige nada)
+        self.font_filter_prev_family: Optional[str] = None
+        self.font_filter_prev_style: Optional[str] = None
+        self.font_filter_chose: bool = False
+        # Filtro activo = widgets tipográficos inertes (solo filtro/X/familias/Volver)
+        self._font_widgets_locked: bool = False
         self.font_style_list: Optional[ft.ListView] = None
         self.font_size_field: Optional[ft.TextField] = None
         self.color_picker_button: Optional[ft.Container] = None
@@ -800,6 +808,8 @@ class TextStyleManager:
         """Crea botones de incrementar/decrementar para un campo numérico"""
 
         def increment(e):
+            if self._font_widgets_locked:
+                return  # filtro activo
             try:
                 current = float(field.value)
                 field.value = str(round(current + step, 1))
@@ -815,6 +825,8 @@ class TextStyleManager:
                 pass
 
         def decrement(e):
+            if self._font_widgets_locked:
+                return  # filtro activo
             try:
                 current = float(field.value)
                 field.value = str(round(current - step, 1))
@@ -883,6 +895,8 @@ class TextStyleManager:
 
     def _select_profile(self, index: int):
         """Selecciona un perfil de la lista"""
+        if self._font_widgets_locked:
+            return  # filtro activo
         print(f"[PROFILE] Seleccionando perfil {index}: {self.profiles[index].name}")
         if index == self.selected_profile_index:
             print(f"[PROFILE] Ya estaba seleccionado, ignorando")
@@ -910,6 +924,8 @@ class TextStyleManager:
         print(f"[PROFILE] Selección completada")
 
     def _rename_profile(self, index: int):
+        if self._font_widgets_locked:
+            return  # filtro activo
         if self.profiles[index].name == "<Default>":
             return
 
@@ -991,72 +1007,8 @@ class TextStyleManager:
             self.font_family_list.update()
             # print(f"[LOAD_STYLE] Lista actualizada")
 
-            # Hacer scroll a la fuente seleccionada de forma asincrónica
-            if hasattr(self, "font_family_listview") and self.font_family_listview:
-                if self.current_style.font_family in self.available_fonts:
-                    import asyncio
-
-                    async def do_scroll_async():
-                        # Pequeño delay para que el ListView esté listo
-                        await asyncio.sleep(0.1)
-
-                        try:
-                            # Obtener lista de familias ORDENADA (igual que la lista visual)
-                            font_families = sorted(
-                                self.available_fonts.keys(), key=str.lower
-                            )
-                            selected_index = font_families.index(
-                                self.current_style.font_family
-                            )
-
-                            # Usar la altura fija que definimos en el Container (30px)
-                            item_height = 25
-                            visible_height = 140
-
-                            # Centrar el item en la lista:
-                            # offset = (index * item_height) - (visible_height / 2) + (item_height / 2)
-                            target_offset = (
-                                (selected_index * item_height)
-                                - (visible_height / 2)
-                                + (item_height / 2)
-                            )
-
-                            # Limitar offset
-                            total_items = len(self.font_family_listview.controls)
-                            max_offset = max(
-                                0, (total_items * item_height) - visible_height
-                            )
-                            safe_offset = max(0, min(target_offset, max_offset))
-
-                            print(f"[SCROLL] Font: {self.current_style.font_family}")
-                            print(
-                                f"[SCROLL] Index: {selected_index}, Item height: {item_height}px"
-                            )
-                            print(
-                                f"[SCROLL] Target offset: {target_offset:.1f}px -> Safe offset: {safe_offset:.1f}px"
-                            )
-
-                            await self.font_family_listview.scroll_to(
-                                offset=safe_offset, duration=300
-                            )
-                            print(f"[SCROLL] Ejecutado correctamente")
-
-                        except Exception as e:
-                            print(f"[SCROLL] Error: {e}")
-                            # import traceback
-                            # traceback.print_exc()
-
-                        await asyncio.sleep(0.15)
-                        self.page.update()
-
-                    # Ejecutar scroll de forma asincrónica
-                    self.page.run_task(do_scroll_async)
-                # else:
-                #     print(f"[LOAD_STYLE] Fuente {self.current_style.font_family} no encontrada en available_fonts")
-            # else:
-            #     print(f"[LOAD_STYLE] font_family_listview NO existe o está None")
-        # else:
-        #     print(f"[LOAD_STYLE] font_family_list NO existe o está None")
+            # Dejar visible la fuente seleccionada
+            self.page.run_task(self._scroll_to_selected_family_async)
 
         if self.font_style_list:
             self._update_font_style_list()
@@ -1555,9 +1507,48 @@ class TextStyleManager:
             or "Regular"
         )
 
+    async def _scroll_to_selected_family_async(self):
+        """Deja visible en el listado de familias la fuente seleccionada."""
+        import asyncio
+
+        try:
+            await asyncio.sleep(0.2)
+            lv = getattr(self, "font_family_listview", None)
+            family = self.current_style.font_family
+            families = sorted(self.available_fonts.keys(), key=str.lower)
+            if not lv or family not in families:
+                return
+            idx = families.index(family)
+            item_height, visible_height = 25, 140
+            target = idx * item_height - visible_height / 2 + item_height / 2
+            max_off = max(0, len(lv.controls) * item_height - visible_height)
+            await lv.scroll_to(offset=max(0, min(target, max_off)), duration=300)
+        except Exception:
+            pass
+
     def _on_font_family_change(self, family: str):
         """Callback cuando cambia la familia de fuente"""
+        # Elegir familia: limpia el filtro, reconstruye la lista completa de
+        # familias y desbloquea todos los widgets tipográficos.
+        if self._filter_query():
+            self.font_filter_chose = True
+        self._font_filter_last_q = ""
+        if self.font_filter_field:
+            self.font_filter_field.value = ""
+            try:
+                self.font_filter_field.update()
+            except Exception:
+                pass
         self.current_style.font_family = family
+        if self.font_family_listview and self.available_fonts:
+            try:
+                self.font_family_listview.controls = [
+                    self._font_family_item(f, family)
+                    for f in sorted(self.available_fonts.keys(), key=str.lower)
+                ]
+                self.font_family_listview.update()
+            except Exception:
+                pass
 
         # Asegurar que available_fonts esté cargado
         if not self.available_fonts:
@@ -1790,7 +1781,12 @@ class TextStyleManager:
                     item.content.weight = (
                         ft.FontWeight.BOLD if is_selected else ft.FontWeight.NORMAL
                     )
-                    item.update()
+            # Un solo update del padre: los hijos pueden estar desmontados (filtro) y
+            # item.update() lanzaría "Frozen control cannot be updated".
+            try:
+                self.font_family_list.content.update()
+            except Exception:
+                pass
 
         self._update_font_style_list()
         self._update_preview()
@@ -1802,8 +1798,19 @@ class TextStyleManager:
         if self.on_style_changed:
             self.on_style_changed(self.current_style, self.editing_numeradora_id)
 
+        # Filtro limpio: desbloquear todos los widgets tipográficos
+        self._set_font_widgets_locked(False)
+
+        # Dejar visible la fuente recién elegida (la lista se reconstruyó arriba)
+        try:
+            self.page.run_task(self._scroll_to_selected_family_async)
+        except Exception:
+            pass
+
     def _on_font_style_change(self, style: str):
         """Callback cuando cambia el estilo de fuente"""
+        if self._font_widgets_locked:
+            return  # filtro activo
 
         # Normalizar el token de estilo seleccionado a un nombre canonical
         def _canonical_style(token: str) -> str:
@@ -2035,11 +2042,12 @@ class TextStyleManager:
                         ft.FontWeight.BOLD if is_selected else ft.FontWeight.NORMAL
                     )
                     # No llamar a item.content.update() aquí (puede causar error si no está montado en la página)
-                try:
-                    item.update()
-                except AssertionError:
-                    # Control no añadido a página en entorno de pruebas; ignorar
-                    pass
+            # Un solo update del padre: los hijos pueden estar desmontados y
+            # item.update() lanzaría "Frozen control cannot be updated".
+            try:
+                self.font_style_list.content.update()
+            except Exception:
+                pass
 
         # GARANTIZAR que metricas siempre existe (aunque sea vacío)
         if not hasattr(self.current_style, "metricas") or not isinstance(
@@ -2062,6 +2070,8 @@ class TextStyleManager:
 
     def _on_font_size_change(self, e):
         """Callback cuando cambia el tamaño de fuente"""
+        if self._font_widgets_locked:
+            return  # filtro activo
         normalize_decimal_input(e)
         try:
             size = max(1.0, round(float(e.control.value), 1))
@@ -2149,6 +2159,8 @@ class TextStyleManager:
 
     def _on_letter_spacing_change(self, e):
         """Callback cuando cambia el interletraje (letter_spacing)"""
+        if self._font_widgets_locked:
+            return  # filtro activo
         normalize_decimal_input(e)
         try:
             value = round(float(e.control.value), 1)
@@ -2181,6 +2193,8 @@ class TextStyleManager:
 
     def _on_number_color_click(self):
         """Abre el selector de color para números"""
+        if self._font_widgets_locked:
+            return  # filtro activo
         self._color_target = "number"
         # El padre queda abierto debajo (el picker se apila encima) — no pop_dialog
         self.color_picker_dialog.open(
@@ -2195,6 +2209,8 @@ class TextStyleManager:
 
     def _on_prefix_suffix_color_click(self):
         """Abre el selector de color para prefijo/sufijo"""
+        if self._font_widgets_locked:
+            return  # filtro activo
         self._color_target = "prefix_suffix"
         # Mostrar el color actual según el modo
         mode = self.color_apply_mode_value
@@ -2341,6 +2357,8 @@ class TextStyleManager:
 
     def _on_prefix_change(self, e):
         """Callback cuando cambia el prefijo"""
+        if self._font_widgets_locked:
+            return  # filtro activo
         self.current_style.prefix = e.control.value
         self._update_preview()
 
@@ -2353,6 +2371,8 @@ class TextStyleManager:
 
     def _on_suffix_change(self, e):
         """Callback cuando cambia el sufijo"""
+        if self._font_widgets_locked:
+            return  # filtro activo
         self.current_style.suffix = e.control.value
         self._update_preview()
 
@@ -2365,6 +2385,8 @@ class TextStyleManager:
 
     def _on_mask_change(self, e):
         """Callback cuando cambia la máscara"""
+        if self._font_widgets_locked:
+            return  # filtro activo
         self.current_style.mask = e.control.value
         self._update_preview()
 
@@ -2377,6 +2399,8 @@ class TextStyleManager:
 
     def _on_mask_placeholder_change(self, e):
         """Callback cuando cambia el placeholder de máscara"""
+        if self._font_widgets_locked:
+            return  # filtro activo
         value = e.control.value
         if len(value) > 1:
             value = value[0]
@@ -2400,6 +2424,8 @@ class TextStyleManager:
 
     def _on_sample_number_change(self, e):
         """Callback cuando cambia el número de muestra"""
+        if self._font_widgets_locked:
+            return  # filtro activo
         try:
             # Limpiar posibles separadores antes de parsear
             val_raw = e.control.value
@@ -2788,6 +2814,8 @@ class TextStyleManager:
 
     def _create_new_profile(self, e):
         """Crea un nuevo perfil"""
+        if self._font_widgets_locked:
+            return  # filtro activo
         # Crear nombre único
         base_name = t("Nuevo perfil")
         counter = 1
@@ -2815,6 +2843,8 @@ class TextStyleManager:
 
     def _on_refresh_fonts_click(self, e):
         """Callback del botón de recarga de fuentes"""
+        if self._font_widgets_locked:
+            return  # filtro activo
         print("[REFRESH_FONTS] 🔄 Iniciando recarga de fuentes del sistema...")
 
         try:
@@ -2902,34 +2932,184 @@ class TextStyleManager:
 
             self.page.update()
 
+    def _font_family_item(self, family: str, selected: str) -> ft.Container:
+        """Item de la lista de familias (mismo diseño en lista completa y filtrada)."""
+        return ft.Container(
+            content=ft.Text(
+                family,
+                size=12,
+                color=TEXTOS_FASE_1_COLOR,
+                weight=ft.FontWeight.BOLD if family == selected else ft.FontWeight.NORMAL,
+            ),
+            padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+            bgcolor=(
+                FONDO_CALCULO_FASE_1
+                if family == selected
+                else FONDO_TEXTFIELDS_COLOR
+            ),
+            on_click=lambda e, f=family: self._on_font_family_change(f),
+            key=f"font_family_{family}",
+            height=25,
+        )
+
+    def _filter_query(self) -> str:
+        """Texto actual del filtro de fuentes (minúsculas, sin espacios)."""
+        try:
+            if self.font_filter_field and self.font_filter_field.value:
+                return str(self.font_filter_field.value).strip().lower()
+        except Exception:
+            pass
+        return ""
+
+    def _apply_font_family_filter(self):
+        """Filtra la lista de familias por prefijo (empieza por, insensible a mayúsculas)."""
+        if not self.font_family_listview or not self.available_fonts:
+            return
+        try:
+            q = self._filter_query()
+            prev_q = getattr(self, "_font_filter_last_q", "")
+            if q and not prev_q:
+                # Primera tecla del filtro: memorizar la selección vigente
+                self.font_filter_prev_family = self.current_style.font_family
+                self.font_filter_prev_style = self.current_style.font_style
+                self.font_filter_chose = False
+            self._font_filter_last_q = q
+            families = sorted(self.available_fonts.keys(), key=str.lower)
+            if q:
+                families = [f for f in families if f.lower().startswith(q)]
+                # Los estilos mostrados son de la familia anterior: vaciarlos
+                if self.font_style_list and self.font_style_list.content:
+                    self.font_style_list.content.controls = []
+                    try:
+                        self.font_style_list.content.update()
+                    except Exception:
+                        pass
+            else:
+                self._restore_filter_snapshot()
+            sel = self.current_style.font_family
+            self.font_family_listview.controls = [
+                self._font_family_item(f, sel) for f in families
+            ]
+            self.font_family_listview.update()
+            # Con filtro no vacío, todo lo tipográfico queda inerte (menos lo permitido)
+            self._set_font_widgets_locked(bool(q))
+        except Exception:
+            pass
+
+    def _restore_filter_snapshot(self):
+        """Si se filtró sin elegir familia, vuelve a la selección memorizada."""
+        if self.font_filter_chose:
+            return
+        if self.font_filter_prev_family is not None:
+            self.current_style.font_family = self.font_filter_prev_family
+            if self.font_filter_prev_style:
+                self.current_style.font_style = self.font_filter_prev_style
+        self._update_font_style_list()
+
+    def _on_font_filter_change(self, e):
+        """Callback al escribir en el filtro de fuentes."""
+        self._apply_font_family_filter()
+
+    def _on_font_filter_focus(self, e):
+        """Al entrar en el campo de filtro: bloquear los widgets tipográficos."""
+        self._set_font_widgets_locked(True)
+
+    def _set_font_widgets_locked(self, locked: bool):
+        """Bloquea/desbloquea todo lo tipográfico (menos filtro, X, familias y Volver)."""
+        self._font_widgets_locked = locked
+        widgets = [
+            getattr(self, "_left_panel", None),
+            getattr(self, "btn_new_profile", None),
+            getattr(self, "btn_delete_profile", None),
+            getattr(self, "btn_refresh_fonts", None),
+            getattr(self, "profile_list", None),
+            getattr(self, "font_style_list", None),
+            getattr(self, "font_size_field", None),
+            getattr(self, "_font_size_stepper", None),
+            getattr(self, "letter_spacing_field", None),
+            getattr(self, "_letter_spacing_stepper", None),
+            getattr(self, "number_color_button", None),
+            getattr(self, "prefix_suffix_color_button", None),
+            getattr(self, "color_apply_mode", None),
+            getattr(self, "prefix_field", None),
+            getattr(self, "suffix_field", None),
+            getattr(self, "sample_number_field", None),
+            getattr(self, "thousands_separator_dropdown", None),
+            getattr(self, "mask_field", None),
+            getattr(self, "_btn_save_default", None),
+        ]
+        for w in widgets:
+            if w is not None:
+                try:
+                    w.disabled = locked
+                except Exception:
+                    pass
+        try:
+            self.page.update()
+        except Exception:
+            pass
+
+    def _on_clear_font_filter(self, e):
+        """Botón X: vacía el filtro; sin elección, restaura la selección previa."""
+        if self.font_filter_field:
+            self.font_filter_field.value = ""
+            try:
+                self.font_filter_field.update()
+            except Exception:
+                pass
+        self._font_filter_last_q = ""
+        if not self.font_filter_chose:
+            self._restore_filter_snapshot()
+        self.font_filter_prev_family = None
+        self.font_filter_prev_style = None
+        self.font_filter_chose = False
+        if self.font_family_listview and self.available_fonts:
+            try:
+                sel = self.current_style.font_family
+                self.font_family_listview.controls = [
+                    self._font_family_item(f, sel)
+                    for f in sorted(self.available_fonts.keys(), key=str.lower)
+                ]
+                self.font_family_listview.update()
+            except Exception:
+                pass
+        self._set_font_widgets_locked(False)
+
+        # Dejar visible la fuente restaurada (la lista se reconstruyó arriba)
+        try:
+            self.page.run_task(self._scroll_to_selected_family_async)
+        except Exception:
+            pass
+
+    def _reset_font_filter(self):
+        """Vacía el filtro y restaura la lista completa (al salir del diálogo)."""
+        if self.font_filter_field:
+            self.font_filter_field.value = ""
+        self._font_filter_last_q = ""
+        if not self.font_filter_chose:
+            try:
+                self._restore_filter_snapshot()
+            except Exception:
+                pass
+        self.font_filter_prev_family = None
+        self.font_filter_prev_style = None
+        self.font_filter_chose = False
+        if self.font_family_listview and self.available_fonts:
+            try:
+                sel = self.current_style.font_family
+                self.font_family_listview.controls = [
+                    self._font_family_item(f, sel)
+                    for f in sorted(self.available_fonts.keys(), key=str.lower)
+                ]
+            except Exception:
+                pass
+        self._set_font_widgets_locked(False)
+
     def _rebuild_font_lists(self):
         """Reconstruye las listas de familias y estilos en la UI tras recarga"""
         try:
-            # Reconstruir lista de familias
-            if self.font_family_listview and self.available_fonts:
-                font_families = sorted(self.available_fonts.keys(), key=str.lower)
-                _sel = self.current_style.font_family
-                self.font_family_listview.controls = [
-                    ft.Container(
-                        content=ft.Text(
-                            family,
-                            size=12,
-                            color=TEXTOS_FASE_1_COLOR,
-                            weight=ft.FontWeight.BOLD if family == _sel else ft.FontWeight.NORMAL,
-                        ),
-                        padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-                        bgcolor=(
-                            FONDO_CALCULO_FASE_1
-                            if family == _sel
-                            else FONDO_TEXTFIELDS_COLOR
-                        ),
-                        on_click=lambda e, f=family: self._on_font_family_change(f),
-                        key=f"font_family_{family}",
-                        height=30,
-                    )
-                    for family in font_families
-                ]
-                self.font_family_listview.update()
+            # Reconstruir lista de familias (respeta el filtro activo)
+            self._apply_font_family_filter()
 
             # Reconstruir lista de estilos para la familia actual
             self._update_font_style_list()
@@ -2940,6 +3120,8 @@ class TextStyleManager:
 
     def _delete_profile(self, e):
         """Elimina el perfil seleccionado"""
+        if self._font_widgets_locked:
+            return  # filtro activo
         # No permitir eliminar el perfil <Default>
         if self.profiles[self.selected_profile_index].name == "<Default>":
             print("[DELETE] No se puede eliminar el perfil <Default>")
@@ -3129,6 +3311,8 @@ class TextStyleManager:
 
         # Guardar el ID de la numeradora para actualizar al guardar
         self.editing_numeradora_id = numeradora_id
+        # El filtro nace vacío en cada apertura → widgets desbloqueados
+        self._font_widgets_locked = False
 
         # Si se proporciona un style_name, buscar y seleccionar ese perfil
         if style_name:
@@ -3271,7 +3455,7 @@ class TextStyleManager:
             expand=True,
         )
 
-        left_panel = ft.Container(
+        self._left_panel = ft.Container(
             content=ft.Column(
                 [
                     ft.Row(
@@ -3310,26 +3494,7 @@ class TextStyleManager:
 
         _sel = self.current_style.font_family
         self.font_family_listview = ft.ListView(
-            controls=[
-                ft.Container(
-                    content=ft.Text(
-                        family,
-                        size=12,
-                        color=TEXTOS_FASE_1_COLOR,
-                        weight=ft.FontWeight.BOLD if family == _sel else ft.FontWeight.NORMAL,
-                    ),
-                    padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-                    bgcolor=(
-                        FONDO_CALCULO_FASE_1
-                        if family == _sel
-                        else FONDO_TEXTFIELDS_COLOR
-                    ),
-                    on_click=lambda e, f=family: self._on_font_family_change(f),
-                    key=f"font_family_{family}",  # Agregar key para scroll_to
-                    height=25,  # Altura fija para cálculo de scroll preciso
-                )
-                for family in font_families
-            ],
+            controls=[self._font_family_item(f, _sel) for f in font_families],
             spacing=0,
         )
 
@@ -3348,6 +3513,31 @@ class TextStyleManager:
             bgcolor=FONDO_TEXTFIELDS_COLOR,
         )
 
+        # Filtro de familias por prefijo (empieza por, insensible a mayúsculas)
+        self.font_filter_field = ft.TextField(
+            value="",
+            width=160,
+            height=28,
+            text_size=11,
+            content_padding=ft.Padding(6, 0, 6, 0),
+            filled=True,
+            fill_color=FONDO_TEXTFIELDS_COLOR,
+            text_style=ft.TextStyle(color=TEXTO_COLOR_GENERICO),
+            on_change=self._on_font_filter_change,
+            on_focus=self._on_font_filter_focus,
+            border=ft.OutlineInputBorder(border_radius=3, side=ft.BorderSide(color=BORDE_TEXTFIELDS_COLOR)),
+        )
+        self.btn_clear_font_filter = ft.IconButton(
+            icon=ft.Icons.CLOSE,
+            tooltip=t("Limpiar filtro"),
+            icon_size=14,
+            width=20,
+            height=20,
+            padding=0,
+            icon_color=TEXTO_COLOR_GENERICO,
+            on_click=self._on_clear_font_filter,
+        )
+
         self.font_size_field = self._create_textfield(
             label=t("Tamaño"),
             value=str(self.current_style.font_size),
@@ -3360,6 +3550,13 @@ class TextStyleManager:
             value=str(self.current_style.letter_spacing),
             width=90,
             on_change=self._on_letter_spacing_change,
+        )
+
+        self._font_size_stepper = self._create_increment_buttons(
+            self.font_size_field, self._on_font_size_change
+        )
+        self._letter_spacing_stepper = self._create_increment_buttons(
+            self.letter_spacing_field, self._on_letter_spacing_change, step=0.1
         )
 
         # Botones de color
@@ -3458,6 +3655,8 @@ class TextStyleManager:
                 self.on_style_changed(self.current_style, self.editing_numeradora_id)
 
         def on_mode_item_click(e):
+            if self._font_widgets_locked:
+                return  # filtro activo
             on_color_mode_change(e.control.content)
 
         self.color_apply_mode = ft.Container(
@@ -3539,7 +3738,7 @@ class TextStyleManager:
             padding=6,
         )
 
-        left_panel.content.controls.extend([
+        self._left_panel.content.controls.extend([
             ft.Divider(height=1, color=BORDE_TEXTFIELDS_COLOR),
             ft.Row(
                 [
@@ -3573,14 +3772,19 @@ class TextStyleManager:
                     ft.Row(
                         [
                             ft.Text(
-                                t("Fuente"),
-                                size=14,
-                                weight=ft.FontWeight.BOLD,
-                                color=TEXTO_COLOR_GENERICO,
+                                t("Filtrar fuentes:"),
+                                size=12,
+                                color=TEXTOS_FASE_1_COLOR,
+                                no_wrap=True,
                             ),
+                            self.font_filter_field,
+                            self.btn_clear_font_filter,
+                            ft.Container(expand=True),  # empuja al final
                             self.btn_refresh_fonts,
                         ],
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        alignment=ft.MainAxisAlignment.START,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=4,
                     ),
                     ft.Divider(height=1, color=BORDE_TEXTFIELDS_COLOR),
                     ft.Row(
@@ -3617,15 +3821,9 @@ class TextStyleManager:
                     ft.Row(
                         [
                             self.font_size_field,
-                            self._create_increment_buttons(
-                                self.font_size_field, self._on_font_size_change
-                            ),
+                            self._font_size_stepper,
                             self.letter_spacing_field,
-                            self._create_increment_buttons(
-                                self.letter_spacing_field,
-                                self._on_letter_spacing_change,
-                                step=0.1,
-                            ),
+                            self._letter_spacing_stepper,
                         ],
                         spacing=10,
                         alignment=ft.MainAxisAlignment.START,
@@ -3698,6 +3896,8 @@ class TextStyleManager:
                 self.on_style_changed(self.current_style, self.editing_numeradora_id)
 
         def on_separator_item_click(e):
+            if self._font_widgets_locked:
+                return  # filtro activo
             on_thousands_separator_change(e.control.data)
 
         self.thousands_separator_dropdown = ft.Container(
@@ -4087,7 +4287,7 @@ class TextStyleManager:
         base_content = ft.Container(
             content=ft.Row(
                 [
-                    left_panel,
+                    self._left_panel,
                     ft.Container(
                         content=right_panel,
                         expand=True,
@@ -4138,6 +4338,8 @@ class TextStyleManager:
                 self.on_style_changed(self.current_style, self.editing_numeradora_id)
 
             print(f"[DIALOG] Volviendo (cerrando diálogo)")
+            # Resetear el filtro de fuentes para la próxima apertura
+            self._reset_font_filter()
             self.page.pop_dialog()
             # Redibujar el viewer con las nuevas métricas
             if self.viewer_callback:
@@ -4145,6 +4347,8 @@ class TextStyleManager:
 
         def on_save_as_default(e):
             """Guarda todos los perfiles actuales como default en preferencias globales"""
+            if self._font_widgets_locked:
+                return  # filtro activo
             # IMPORTANTE: Asegurar que el perfil actual está actualizado en la lista
             self.profiles[self.selected_profile_index] = self.current_style
             # Sincronizar número de muestra raw desde el campo (por si no hubo on_change)
@@ -4171,6 +4375,22 @@ class TextStyleManager:
             # NOTA: NO cerramos el diálogo, solo guardamos y mostramos confirmación
 
         # Crear diálogo
+        self._btn_save_default = ft.Button(
+            t("Guardar en Preferencias"),
+            on_click=on_save_as_default,
+            tooltip=t("Guarda estos perfiles en preferencias para nuevos trabajos"),
+            width=180,
+            bgcolor=BOTONES_GENERICOS_FONDO_COLOR,
+            style=ft.ButtonStyle(
+                color={
+                    ft.ControlState.DEFAULT: BOTONES_GENERICOS_COLOR,
+                    "hovered": BOTONES_GENERICOS_HOVER_COLOR,
+                },
+                overlay_color=BOTONES_GENERICOS_OVERLAY_COLOR,
+                padding=ft.Padding(0, 0, 0, 0),
+                shape=ft.RoundedRectangleBorder(radius=10),
+            ),
+        )
         self.dialog = ft.AlertDialog(
             modal=True,  # Permitir interacción con el viewer mientras el diálogo está abierto
             inset_padding=0,  # Mismo patrón que diálogo VT: sin inset, el Stack fija 1250×700
@@ -4210,24 +4430,7 @@ class TextStyleManager:
             ),
             content=dialog_content,
             actions=[
-                ft.Button(
-                    t("Guardar en Preferencias"),
-                    on_click=on_save_as_default,
-                    tooltip=t(
-                        "Guarda estos perfiles en preferencias para nuevos trabajos"
-                    ),
-                    width=180,
-                    bgcolor=BOTONES_GENERICOS_FONDO_COLOR,
-                    style=ft.ButtonStyle(
-                        color={
-                            ft.ControlState.DEFAULT: BOTONES_GENERICOS_COLOR,
-                            "hovered": BOTONES_GENERICOS_HOVER_COLOR,
-                        },
-                        overlay_color=BOTONES_GENERICOS_OVERLAY_COLOR,
-                        padding=ft.Padding(0, 0, 0, 0),
-                        shape=ft.RoundedRectangleBorder(radius=10),
-                    ),
-                ),
+                self._btn_save_default,
                 ft.Button(
                     t("Volver"),
                     on_click=on_cancel,
@@ -4270,61 +4473,7 @@ class TextStyleManager:
 
         print("[TEXT_DIALOG] Diálogo abierto correctamente")
         # Hacer scroll a la familia de fuente seleccionada
-        import asyncio
-
-        async def do_scroll_async():
-            # Esperar a que el diálogo esté completamente renderizado
-            await asyncio.sleep(0.3)
-
-            if hasattr(self, "font_family_listview") and self.font_family_listview:
-                if self.current_style.font_family in self.available_fonts:
-                    try:
-                        # Obtener lista de familias ORDENADA (igual que la lista visual)
-                        font_families = sorted(
-                            self.available_fonts.keys(), key=str.lower
-                        )
-                        selected_index = font_families.index(
-                            self.current_style.font_family
-                        )
-
-                        # Usar la altura fija que definimos en el Container (30px)
-                        item_height = 25
-                        visible_height = 140
-
-                        # Centrar el item en la lista:
-                        target_offset = (
-                            (selected_index * item_height)
-                            - (visible_height / 2)
-                            + (item_height / 2)
-                        )
-
-                        # Limitar offset
-                        total_items = len(self.font_family_listview.controls)
-                        max_offset = max(
-                            0, (total_items * item_height) - visible_height
-                        )
-                        safe_offset = max(0, min(target_offset, max_offset))
-
-                        print(f"[SCROLL] Font: {self.current_style.font_family}")
-                        print(
-                            f"[SCROLL] Index: {selected_index}, Offset: {safe_offset:.1f}px (Centered)"
-                        )
-
-                        # scroll_to() solo acepta: offset, delta, scroll_key, duration, curve
-                        await self.font_family_listview.scroll_to(
-                            offset=safe_offset, duration=300
-                        )
-                        print(f"[SCROLL] Ejecutado correctamente")
-                    except Exception as e:
-                        print(f"[SCROLL] Error: {e}")
-                        # import traceback
-                        # traceback.print_exc()
-
-                    await asyncio.sleep(0.15)
-                    self.page.update()
-
-        # Ejecutar scroll después de un breve delay
-        self.page.run_task(do_scroll_async)
+        self.page.run_task(self._scroll_to_selected_family_async)
 
         print("[TEXT_DIALOG] Diálogo abierto correctamente")
 

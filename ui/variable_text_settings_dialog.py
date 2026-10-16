@@ -424,6 +424,14 @@ class VariableTextProfileManager:
 
         self._font_family_listview: Optional[ft.ListView] = None
         self._font_family_list: Optional[ft.Container] = None
+        self._font_filter_field: Optional[ft.TextField] = None
+        self._btn_clear_font_filter: Optional[ft.IconButton] = None
+        # Snapshot de la selección previa al filtrar (para restaurar si no se elige nada)
+        self._filter_prev_family: Optional[str] = None
+        self._filter_prev_style: Optional[str] = None
+        self._filter_chose: bool = False
+        # Filtro activo = widgets tipográficos inertes (solo filtro/X/familias/Volver)
+        self._font_widgets_locked: bool = False
         self._font_style_list: Optional[ft.Container] = None
         self._font_size_field: Optional[ft.TextField] = None
         self._value_source_dropdown: Optional[ft.Container] = None
@@ -854,7 +862,27 @@ class VariableTextProfileManager:
 
     def _on_font_family_change(self, family: str):
         """Callback cuando cambia la familia de fuente (misma lógica que TextStyleManager)."""
+        # Elegir familia: limpia el filtro, reconstruye la lista completa de
+        # familias y desbloquea todos los widgets tipográficos.
+        if self._filter_query():
+            self._filter_chose = True
+        self._filter_last_q = ""
+        if self._font_filter_field:
+            self._font_filter_field.value = ""
+            try:
+                self._font_filter_field.update()
+            except Exception:
+                pass
         self.current_profile.font_family = family
+        if self._font_family_listview and self.available_fonts:
+            try:
+                self._font_family_listview.controls = [
+                    self._font_family_item(f, family)
+                    for f in sorted(self.available_fonts.keys(), key=str.lower)
+                ]
+                self._font_family_listview.update()
+            except Exception:
+                pass
         self._ensure_fonts_loaded()
 
         available_styles = self.available_fonts.get(family, ["Regular"])
@@ -995,36 +1023,223 @@ class VariableTextProfileManager:
         self._update_preview()
         self.page.update()
 
-    def _on_refresh_fonts_click(self, e):
-        """Recarga fuentes del sistema y re-resuelve perfiles."""
-        self._refresh_system_fonts(force_reload=True)
-        # Reconstruir la lista de familias
-        if self._font_family_listview and self.available_fonts:
-            font_families = sorted(self.available_fonts.keys(), key=str.lower)
-            _sel = self.current_profile.font_family
+        # Filtro limpio: desbloquear todos los widgets tipográficos
+        self._set_font_widgets_locked(False)
+
+        # Dejar visible la fuente recién elegida (la lista se reconstruyó arriba)
+        try:
+            self.page.run_task(self._scroll_to_selected_family_async)
+        except Exception:
+            pass
+
+    async def _scroll_to_selected_family_async(self):
+        """Deja visible en el listado de familias la fuente seleccionada."""
+        import asyncio
+
+        try:
+            await asyncio.sleep(0.2)
+            lv = getattr(self, "_font_family_listview", None)
+            family = self.current_profile.font_family
+            families = sorted(self.available_fonts.keys(), key=str.lower)
+            if not lv or family not in families:
+                return
+            idx = families.index(family)
+            item_height, visible_height = 25, 140
+            target = idx * item_height - visible_height / 2 + item_height / 2
+            max_off = max(0, len(lv.controls) * item_height - visible_height)
+            await lv.scroll_to(offset=max(0, min(target, max_off)), duration=300)
+        except Exception:
+            pass
+
+    def _font_family_item(self, family: str, selected: str) -> ft.Container:
+        """Item de la lista de familias (mismo diseño en lista completa y filtrada)."""
+        return ft.Container(
+            content=ft.Text(
+                family, size=12, color=TEXTOS_FASE_1_COLOR,
+                weight=ft.FontWeight.BOLD if family == selected else ft.FontWeight.NORMAL,
+            ),
+            padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+            bgcolor=(
+                FONDO_CALCULO_FASE_1
+                if family == selected
+                else FONDO_TEXTFIELDS_COLOR
+            ),
+            on_click=lambda e, f=family: self._on_font_family_change(f),
+            key=f"font_family_{family}",
+            height=25,
+        )
+
+    def _filter_query(self) -> str:
+        """Texto actual del filtro de fuentes (minúsculas, sin espacios)."""
+        try:
+            if self._font_filter_field and self._font_filter_field.value:
+                return str(self._font_filter_field.value).strip().lower()
+        except Exception:
+            pass
+        return ""
+
+    def _apply_font_family_filter(self):
+        """Filtra la lista de familias por prefijo (empieza por, insensible a mayúsculas)."""
+        if not self._font_family_listview or not self.available_fonts:
+            return
+        try:
+            q = self._filter_query()
+            prev_q = getattr(self, "_filter_last_q", "")
+            if q and not prev_q:
+                # Primera tecla del filtro: memorizar la selección vigente
+                self._filter_prev_family = self.current_profile.font_family
+                self._filter_prev_style = self.current_profile.font_style
+                self._filter_chose = False
+            self._filter_last_q = q
+            families = sorted(self.available_fonts.keys(), key=str.lower)
+            if q:
+                families = [f for f in families if f.lower().startswith(q)]
+                # Los estilos mostrados son de la familia anterior: vaciarlos
+                if self._font_style_list and self._font_style_list.content:
+                    self._font_style_list.content.controls = []
+                    try:
+                        self._font_style_list.content.update()
+                    except Exception:
+                        pass
+            else:
+                self._restore_filter_snapshot()
+            sel = self.current_profile.font_family
             self._font_family_listview.controls = [
-                ft.Container(
-                    content=ft.Text(
-                        family, size=12, color=TEXTOS_FASE_1_COLOR,
-                        weight=ft.FontWeight.BOLD if family == _sel else ft.FontWeight.NORMAL,
-                    ),
-                    padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-                    bgcolor=(
-                        FONDO_CALCULO_FASE_1
-                        if family == _sel
-                        else FONDO_TEXTFIELDS_COLOR
-                    ),
-                    on_click=lambda e, f=family: self._on_font_family_change(f),
-                    key=f"font_family_{family}",
-                    height=25,
-                )
-                for family in font_families
+                self._font_family_item(f, sel) for f in families
             ]
             self._font_family_listview.update()
+            # Con filtro no vacío, todo lo tipográfico queda inerte (menos lo permitido)
+            self._set_font_widgets_locked(bool(q))
+        except Exception:
+            pass
+
+    def _restore_filter_snapshot(self):
+        """Si se filtró sin elegir familia, vuelve a la selección memorizada."""
+        if self._filter_chose:
+            return
+        if self._filter_prev_family is not None:
+            self.current_profile.font_family = self._filter_prev_family
+            if self._filter_prev_style:
+                self.current_profile.font_style = self._filter_prev_style
+        self._update_font_style_list()
+
+    def _on_font_filter_change(self, e):
+        """Callback al escribir en el filtro de fuentes."""
+        self._apply_font_family_filter()
+
+    def _on_font_filter_focus(self, e):
+        """Al entrar en el campo de filtro: bloquear los widgets tipográficos."""
+        self._set_font_widgets_locked(True)
+
+    def _set_font_widgets_locked(self, locked: bool):
+        """Bloquea/desbloquea todo lo tipográfico (menos filtro, X, familias y Volver)."""
+        self._font_widgets_locked = locked
+        widgets = [
+            getattr(self, "_left_panel", None),
+            getattr(self, "btn_new_profile", None),
+            getattr(self, "btn_delete_profile", None),
+            getattr(self, "btn_refresh_fonts", None),
+            getattr(self, "profile_list", None),
+            getattr(self, "_font_style_list", None),
+            getattr(self, "_font_size_field", None),
+            getattr(self, "_font_size_stepper", None),
+            getattr(self, "_text_alignment_dropdown", None),
+            getattr(self, "_line_spacing_field", None),
+            getattr(self, "_line_spacing_arrows", None),
+            getattr(self, "_line_spacing_reset", None),
+            getattr(self, "_letter_spacing_field", None),
+            getattr(self, "_letter_spacing_arrows", None),
+            getattr(self, "_value_source_dropdown", None),
+            getattr(self, "_text_case_filter_dropdown", None),
+            getattr(self, "_btn_open_editor", None),
+            getattr(self, "_preview_row_prev", None),
+            getattr(self, "_preview_row_next", None),
+            getattr(self, "_preview_row_counter", None),
+            getattr(self, "_preview_row_longest", None),
+            getattr(self, "_preview_row_shortest", None),
+            getattr(self, "_text_color_swatch", None),
+            getattr(self, "_btn_save_default", None),
+        ]
+        for w in widgets:
+            if w is not None:
+                try:
+                    w.disabled = locked
+                except Exception:
+                    pass
+        try:
+            self.page.update()
+        except Exception:
+            pass
+
+    def _on_clear_font_filter(self, e):
+        """Botón X: vacía el filtro; sin elección, restaura la selección previa."""
+        if self._font_filter_field:
+            self._font_filter_field.value = ""
+            try:
+                self._font_filter_field.update()
+            except Exception:
+                pass
+        self._filter_last_q = ""
+        if not self._filter_chose:
+            self._restore_filter_snapshot()
+        self._filter_prev_family = None
+        self._filter_prev_style = None
+        self._filter_chose = False
+        if self._font_family_listview and self.available_fonts:
+            try:
+                sel = self.current_profile.font_family
+                self._font_family_listview.controls = [
+                    self._font_family_item(f, sel)
+                    for f in sorted(self.available_fonts.keys(), key=str.lower)
+                ]
+                self._font_family_listview.update()
+            except Exception:
+                pass
+        self._set_font_widgets_locked(False)
+
+        # Dejar visible la fuente restaurada (la lista se reconstruyó arriba)
+        try:
+            self.page.run_task(self._scroll_to_selected_family_async)
+        except Exception:
+            pass
+
+    def _reset_font_filter(self):
+        """Vacía el filtro y restaura la lista completa (al salir del diálogo)."""
+        if self._font_filter_field:
+            self._font_filter_field.value = ""
+        self._filter_last_q = ""
+        if not self._filter_chose:
+            try:
+                self._restore_filter_snapshot()
+            except Exception:
+                pass
+        self._filter_prev_family = None
+        self._filter_prev_style = None
+        self._filter_chose = False
+        if self._font_family_listview and self.available_fonts:
+            try:
+                sel = self.current_profile.font_family
+                self._font_family_listview.controls = [
+                    self._font_family_item(f, sel)
+                    for f in sorted(self.available_fonts.keys(), key=str.lower)
+                ]
+            except Exception:
+                pass
+        self._set_font_widgets_locked(False)
+
+    def _on_refresh_fonts_click(self, e):
+        """Recarga fuentes del sistema y re-resuelve perfiles."""
+        if self._font_widgets_locked:
+            return  # filtro activo
+        self._refresh_system_fonts(force_reload=True)
+        # Reconstruir la lista de familias (respeta el filtro activo)
+        self._apply_font_family_filter()
         self._update_font_style_list()
         self.page.update()
 
     def _on_font_style_click(self, style_name: str):
+        if self._font_widgets_locked:
+            return  # filtro activo
         self.current_profile.font_style = style_name
 
         # Resolver ruta de fuente para el nuevo estilo (replica text_settings_dialog)
@@ -1136,7 +1351,12 @@ class VariableTextProfileManager:
                 item.content.weight = (
                     ft.FontWeight.BOLD if is_selected else ft.FontWeight.NORMAL
                 )
-                item.update()
+        # Un solo update del padre: los hijos pueden estar desmontados (filtro) y
+        # item.update() lanzaría "Frozen control cannot be updated".
+        try:
+            self._font_family_list.content.update()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Compact dropdown helper
@@ -1162,6 +1382,8 @@ class VariableTextProfileManager:
         )
 
         def on_item_click(e):
+            if self._font_widgets_locked:
+                return  # filtro activo
             selected_text = e.control.content
             selected_data = (
                 e.control.data if e.control.data is not None else selected_text
@@ -1349,6 +1571,8 @@ class VariableTextProfileManager:
         ]
 
     def _select_profile(self, index):
+        if self._font_widgets_locked:
+            return  # filtro activo
         if index == self.selected_profile_index:
             return
         self.selected_profile_index = index
@@ -1363,6 +1587,8 @@ class VariableTextProfileManager:
             self.profiles[self.selected_profile_index] = self.current_profile.copy()
 
     def _rename_profile(self, index):
+        if self._font_widgets_locked:
+            return  # filtro activo
         if self.profiles[index].name == "<Default>":
             return
 
@@ -1383,6 +1609,8 @@ class VariableTextProfileManager:
         )
 
     def _create_new_profile(self, e):
+        if self._font_widgets_locked:
+            return  # filtro activo
         base_name = t("Nuevo perfil")
         counter = 1
         new_name = base_name
@@ -1405,6 +1633,8 @@ class VariableTextProfileManager:
         self.page.update()
 
     def _delete_profile(self, e):
+        if self._font_widgets_locked:
+            return  # filtro activo
         if self.profiles[self.selected_profile_index].name == "<Default>":
             return
         if len(self.profiles) <= 1:
@@ -1617,6 +1847,8 @@ class VariableTextProfileManager:
                 pass
 
     def _on_preview_row_field_submit(self):
+        if self._font_widgets_locked:
+            return  # filtro activo
         count = self._preview_row_count()
         try:
             val = int((self._preview_row_counter.value or "1").strip())
@@ -1730,6 +1962,8 @@ class VariableTextProfileManager:
     # Color pickers
     # ------------------------------------------------------------------
     def _open_text_color_picker(self, e):
+        if self._font_widgets_locked:
+            return  # filtro activo
         p = self.current_profile
         self._color_target = "text_color"
         # El padre queda abierto debajo (el picker se apila encima) — no pop_dialog
@@ -1834,6 +2068,8 @@ class VariableTextProfileManager:
     # Open dialog
     # ------------------------------------------------------------------
     def open(self):
+        # El filtro nace vacío en cada apertura → widgets desbloqueados
+        self._font_widgets_locked = False
         try:
             if self.gestor and self.gestor.check_font_system_changed():
                 print("[VAR_TEXT] Cambios detectados, refrescando fuentes...")
@@ -1930,7 +2166,7 @@ class VariableTextProfileManager:
             tooltip=t("Color del texto"),
         )
 
-        left_panel = ft.Container(
+        self._left_panel = ft.Container(
             content=ft.Column(
                 [
                     ft.Row(
@@ -1978,30 +2214,38 @@ class VariableTextProfileManager:
 
         _sel = self.current_profile.font_family
         self._font_family_listview = ft.ListView(
-            controls=[
-                ft.Container(
-                    content=ft.Text(
-                        family, size=12, color=TEXTOS_FASE_1_COLOR,
-                        weight=ft.FontWeight.BOLD if family == _sel else ft.FontWeight.NORMAL,
-                    ),
-                    padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-                    bgcolor=(
-                        FONDO_CALCULO_FASE_1
-                        if family == _sel
-                        else FONDO_TEXTFIELDS_COLOR
-                    ),
-                    on_click=lambda e, f=family: self._on_font_family_change(f),
-                    key=f"font_family_{family}",
-                    height=25,
-                )
-                for family in font_families
-            ],
+            controls=[self._font_family_item(f, _sel) for f in font_families],
             spacing=0,
         )
         self._font_family_list = ft.Container(
             content=self._font_family_listview,
             height=140,
             bgcolor=FONDO_TEXTFIELDS_COLOR,
+        )
+
+        # Filtro de familias por prefijo (empieza por, insensible a mayúsculas)
+        self._font_filter_field = ft.TextField(
+            value="",
+            width=160,
+            height=28,
+            text_size=11,
+            content_padding=ft.Padding(6, 0, 6, 0),
+            filled=True,
+            fill_color=FONDO_TEXTFIELDS_COLOR,
+            text_style=ft.TextStyle(color=TEXTO_COLOR_GENERICO),
+            on_change=self._on_font_filter_change,
+            on_focus=self._on_font_filter_focus,
+            border=ft.OutlineInputBorder(border_radius=3, side=ft.BorderSide(color=BORDE_TEXTFIELDS_COLOR)),
+        )
+        self._btn_clear_font_filter = ft.IconButton(
+            icon=ft.Icons.CLOSE,
+            tooltip=t("Limpiar filtro"),
+            icon_size=14,
+            width=20,
+            height=20,
+            padding=0,
+            icon_color=TEXTO_COLOR_GENERICO,
+            on_click=self._on_clear_font_filter,
         )
 
         self._font_style_list = ft.Container(
@@ -2020,6 +2264,10 @@ class VariableTextProfileManager:
             fill_color=FONDO_TEXTFIELDS_COLOR,
             text_style=ft.TextStyle(color=TEXTO_COLOR_GENERICO),
             on_change=self._on_font_size_change,border=ft.OutlineInputBorder(border_radius=3, side=ft.BorderSide(color=BORDE_TEXTFIELDS_COLOR)))
+
+        self._font_size_stepper = self._create_increment_buttons(
+            self._font_size_field, self._on_font_size_change
+        )
 
         self._text_alignment_dropdown = self._create_compact_dropdown(
             options=TEXT_ALIGN_OPTIONS,
@@ -2045,6 +2293,8 @@ class VariableTextProfileManager:
 
         def _ls_arrow(delta):
             def on_click(e):
+                if self._font_widgets_locked:
+                    return  # filtro activo
                 # Fuente de verdad = perfil (siempre float >= 0), no el campo
                 # (Flet puede devolver None/""/stale tras update()). Igual que el
                 # playground: clamp max(0.0, ...) → nunca puede bajar de 0 ni saltar.
@@ -2100,6 +2350,8 @@ class VariableTextProfileManager:
 
         def _ls_arrow(delta):
             def on_click(e):
+                if self._font_widgets_locked:
+                    return  # filtro activo
                 # Fuente de verdad = perfil (siempre float >= 0), no el campo
                 # (Flet puede devolver None/""/stale tras update()).
                 new_val = round((self.current_profile.letter_spacing or 0.0) + delta, 1)
@@ -2141,14 +2393,19 @@ class VariableTextProfileManager:
                     ft.Row(
                         [
                             ft.Text(
-                                t("Fuente"),
-                                size=14,
-                                weight=ft.FontWeight.BOLD,
-                                color=TEXTO_COLOR_GENERICO,
+                                t("Filtrar fuentes:"),
+                                size=12,
+                                color=TEXTOS_FASE_1_COLOR,
+                                no_wrap=True,
                             ),
+                            self._font_filter_field,
+                            self._btn_clear_font_filter,
+                            ft.Container(expand=True),  # empuja al final
                             self.btn_refresh_fonts,
                         ],
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        alignment=ft.MainAxisAlignment.START,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=4,
                     ),
                     ft.Divider(height=1, color=BORDE_TEXTFIELDS_COLOR),
                     ft.Row(
@@ -2188,9 +2445,7 @@ class VariableTextProfileManager:
                                 t("Cuerpo:"), size=12, color=TEXTOS_FASE_1_COLOR
                             ),
                             self._font_size_field,
-                            self._create_increment_buttons(
-                                self._font_size_field, self._on_font_size_change
-                            ),
+                            self._font_size_stepper,
                             ft.Text(
                                 t("Interletraje:"), size=12, color=TEXTOS_FASE_1_COLOR
                             ),
@@ -2337,9 +2592,13 @@ class VariableTextProfileManager:
             )
 
         def _on_preview_row_prev(e):
+            if self._font_widgets_locked:
+                return  # filtro activo
             self._set_preview_row(self._preview_row_index - 1)
 
         def _on_preview_row_next(e):
+            if self._font_widgets_locked:
+                return  # filtro activo
             self._set_preview_row(self._preview_row_index + 1)
 
         def _go_to_extreme_row(want_max):
@@ -2365,9 +2624,13 @@ class VariableTextProfileManager:
             self._set_preview_row(row)
 
         def _on_preview_row_longest(e):
+            if self._font_widgets_locked:
+                return  # filtro activo
             _go_to_extreme_row(want_max=True)
 
         def _on_preview_row_shortest(e):
+            if self._font_widgets_locked:
+                return  # filtro activo
             _go_to_extreme_row(want_max=False)
 
         self._preview_row_prev = _row_nav_btn(
@@ -2448,7 +2711,7 @@ class VariableTextProfileManager:
         base_content = ft.Container(
             content=ft.Row(
                 [
-                    left_panel,
+                    self._left_panel,
                     ft.Container(content=right_panel, expand=True),
                 ],
                 spacing=15,
@@ -2484,11 +2747,15 @@ class VariableTextProfileManager:
                 pass
             if self.on_profile_changed:
                 self.on_profile_changed(self.current_profile)
+            # Resetear el filtro de fuentes para la próxima apertura
+            self._reset_font_filter()
             self.page.pop_dialog()
             if self.viewer_callback:
                 self.viewer_callback._redraw_all()
 
         def on_save_as_default(e):
+            if self._font_widgets_locked:
+                return  # filtro activo
             self.profiles[self.selected_profile_index] = self.current_profile.copy()
             self.save_to_preferences()
             snack = ft.SnackBar(
@@ -2501,6 +2768,22 @@ class VariableTextProfileManager:
             )
             self.page.show_dialog(snack)
 
+        self._btn_save_default = ft.Button(
+            t("Guardar en Preferencias"),
+            on_click=on_save_as_default,
+            tooltip=t("Guarda estos perfiles en preferencias para nuevos trabajos"),
+            width=170,
+            bgcolor=BOTONES_GENERICOS_FONDO_COLOR,
+            style=ft.ButtonStyle(
+                color={
+                    ft.ControlState.DEFAULT: BOTONES_GENERICOS_COLOR,
+                    "hovered": BOTONES_GENERICOS_HOVER_COLOR,
+                },
+                overlay_color=BOTONES_GENERICOS_OVERLAY_COLOR,
+                padding=ft.Padding(0, 0, 0, 0),
+                shape=ft.RoundedRectangleBorder(radius=10),
+            ),
+        )
         self.dialog = ft.AlertDialog(
             modal=True,
             inset_padding=0,
@@ -2540,24 +2823,7 @@ class VariableTextProfileManager:
             ),
             content=self.dialog_root_stack,
             actions=[
-                ft.Button(
-                    t("Guardar en Preferencias"),
-                    on_click=on_save_as_default,
-                    tooltip=t(
-                        "Guarda estos perfiles en preferencias para nuevos trabajos"
-                    ),
-                    width=170,
-                    bgcolor=BOTONES_GENERICOS_FONDO_COLOR,
-                    style=ft.ButtonStyle(
-                        color={
-                            ft.ControlState.DEFAULT: BOTONES_GENERICOS_COLOR,
-                            "hovered": BOTONES_GENERICOS_HOVER_COLOR,
-                        },
-                        overlay_color=BOTONES_GENERICOS_OVERLAY_COLOR,
-                        padding=ft.Padding(0, 0, 0, 0),
-                        shape=ft.RoundedRectangleBorder(radius=10),
-                    ),
-                ),
+                self._btn_save_default,
                 ft.Button(
                     t("Volver"),
                     on_click=on_cancel,
@@ -2593,46 +2859,15 @@ class VariableTextProfileManager:
         self.page.update()
 
         # Hacer scroll a la familia de fuente seleccionada (replica text_settings_dialog)
-        import asyncio
-
-        async def do_scroll_async():
-            await asyncio.sleep(0.3)
-            if hasattr(self, "_font_family_listview") and self._font_family_listview:
-                if self.current_profile.font_family in self.available_fonts:
-                    try:
-                        font_families = sorted(
-                            self.available_fonts.keys(), key=str.lower
-                        )
-                        selected_index = font_families.index(
-                            self.current_profile.font_family
-                        )
-                        item_height = 25
-                        visible_height = 140
-                        target_offset = (
-                            (selected_index * item_height)
-                            - (visible_height / 2)
-                            + (item_height / 2)
-                        )
-                        total_items = len(self._font_family_listview.controls)
-                        max_offset = max(
-                            0, (total_items * item_height) - visible_height
-                        )
-                        safe_offset = max(0, min(target_offset, max_offset))
-                        await self._font_family_listview.scroll_to(
-                            offset=safe_offset, duration=300
-                        )
-                    except Exception:
-                        pass
-                    await asyncio.sleep(0.15)
-                    self.page.update()
-
-        self.page.run_task(do_scroll_async)
+        self.page.run_task(self._scroll_to_selected_family_async)
 
     # ------------------------------------------------------------------
     # Event handlers
     # ------------------------------------------------------------------
     def _on_font_size_change(self, e):
         """Callback cuando cambia el tamaño de fuente (replica text_settings_dialog)."""
+        if self._font_widgets_locked:
+            return  # filtro activo
         normalize_decimal_input(e)
         try:
             size = max(1.0, float(e.control.value))
@@ -2696,6 +2931,8 @@ class VariableTextProfileManager:
         self.page.update()
 
     def _on_line_spacing_change(self, e):
+        if self._font_widgets_locked:
+            return  # filtro activo
         normalize_decimal_input(e)
         try:
             val = float(e.control.value)
@@ -2714,6 +2951,8 @@ class VariableTextProfileManager:
         self.page.update()
 
     def _on_letter_spacing_change(self, e):
+        if self._font_widgets_locked:
+            return  # filtro activo
         normalize_decimal_input(e)
         try:
             val = float(e.control.value)
@@ -2729,6 +2968,8 @@ class VariableTextProfileManager:
         self.page.update()
 
     def _on_line_spacing_reset(self, e):
+        if self._font_widgets_locked:
+            return  # filtro activo
         # "Normal" = auto = 1.2 × cuerpo (igual que el playground), no 0.
         self._line_spacing_field.value = _fmt_pt(
             LINE_SPACING_AUTO * float(self.current_profile.font_size or 12.0)
@@ -2791,6 +3032,8 @@ class VariableTextProfileManager:
         """Abre overlay para editar el texto del texto variable.
         En modo excel muestra además un dropdown de columnas que inserta
         el marcador <@columna@> (append; Flet 0.28.2 no expone cursor)."""
+        if self._font_widgets_locked:
+            return  # filtro activo
         old_value = self.current_profile.sample_text or ""
         is_excel = self.current_profile.value_source == "excel"
 
