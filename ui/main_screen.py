@@ -2118,12 +2118,14 @@ class MainScreen:
         )
 
         # Ajustes de numeración
-        self.start_field = self._create_textfield(
-            str(DEFAULT_START_NUMBER), width=140, on_change=self._on_start_change
-        )
-        self.end_field = self._create_textfield(
-            str(DEFAULT_END_NUMBER), width=140, on_change=self._on_end_change
-        )
+        # Comienzo/Fin se validan solo al confirmar (Enter o salir del campo),
+        # no por tecla: con on_change no se podía escribir un número menor que start
+        # con más dígitos (start=9001, escribir "11500" se cortaba en "1150" → 9001).
+        self.start_field = self._create_textfield(str(DEFAULT_START_NUMBER), width=140)
+        self.end_field = self._create_textfield(str(DEFAULT_END_NUMBER), width=140)
+        for _field in (self.start_field, self.end_field):
+            _field.on_submit = self._commit_number_range
+            _field.on_blur = self._commit_number_range
         self.increment_field = self._create_textfield(
             str(DEFAULT_INCREMENT), width=140, on_change=self._on_increment_change
         )
@@ -6782,62 +6784,36 @@ class MainScreen:
         else:
             print(f"[TEXT_STYLE_CHANGE] No hay numeradora seleccionada")
 
-    def _on_start_change(self, e):
-        """Callback cuando cambia el número de inicio (global para ambas caras)"""
+    def _commit_number_range(self, e):
+        """Valida Comienzo/Fin al pulsar Enter o al salir del campo (no por tecla)"""
+        cur_start = self.global_settings.get("start", DEFAULT_START_NUMBER)
+        cur_end = self.global_settings.get("end", DEFAULT_END_NUMBER)
         try:
-            value_str = e.control.value.strip()
-            if not value_str:
-                # Permitir edición temporal vacía sin forzar restauración
-                return
+            start = int(self.start_field.value.strip())
+        except ValueError:
+            start = cur_start
+        try:
+            end = int(self.end_field.value.strip())
+        except ValueError:
+            end = cur_end
 
-            value = int(value_str)
-            # Actualizar en global_settings (compartido por ambas caras)
-            self.global_settings["start"] = value
+        # Regla: Fin nunca puede ser menor que Comienzo.
+        if end < start:
+            end = start
 
-            # Regla: Fin nunca puede ser menor que Comienzo.
-            current_end = self.global_settings.get("end", DEFAULT_END_NUMBER)
-            if current_end < value:
-                self.global_settings["end"] = value
-                self.end_field.value = str(value)
-                self.end_field.update()
+        # Refleja el valor normalizado (vacío/basura restaurado, clamp aplicado)
+        for field, value in ((self.start_field, start), (self.end_field, end)):
+            if field.value != str(value):
+                field.value = str(value)
+                field.update()
 
+        if (start, end) != (cur_start, cur_end):
+            self.global_settings["start"] = start
+            self.global_settings["end"] = end
             self._calculate_total_pages()
             self._update_all_numeradoras()
             # FASE 4: Marcar como modificado
             self._mark_modified()
-        except ValueError:
-            # Permitir estados intermedios no válidos mientras el usuario escribe
-            pass
-
-    def _on_end_change(self, e):
-        """Callback cuando cambia el número final (global para ambas caras)"""
-        try:
-            value_str = e.control.value.strip()
-            if not value_str:
-                # Permitir edición temporal vacía sin forzar restauración
-                return
-
-            value = int(value_str)
-            start_value = self.global_settings.get("start", DEFAULT_START_NUMBER)
-
-            # Regla: Fin no puede ser menor que Comienzo.
-            if value < start_value:
-                # Permitir escritura intermedia (p. ej. start=2001, escribir "3", "30", "300").
-                if len(value_str) < len(str(start_value)):
-                    return
-                value = start_value
-                e.control.value = str(value)
-                e.control.update()
-
-            # Actualizar en global_settings (compartido por ambas caras)
-            self.global_settings["end"] = value
-            self._calculate_total_pages()
-            self._update_all_numeradoras()
-            # FASE 4: Marcar como modificado
-            self._mark_modified()
-        except ValueError:
-            # Permitir estados intermedios no válidos mientras el usuario escribe
-            pass
 
     def _on_increment_change(self, e):
         """Callback cuando cambia el incremento (global para ambas caras)"""

@@ -6,7 +6,7 @@ Contiene el diccionario de traducciones y la función de consulta `t()`.
 from typing import Dict
 
 # Version numbers (editar aquí para cambiar solo el número de versión)
-PAGE_NUMBER_VERSION = "2.10"
+PAGE_NUMBER_VERSION = "2.12"
 PAGE_NUMBER_REALISE = "Beta"
 # Sufijo de versión para mostrar en la info de la app: " Beta" solo si hay realise.
 PAGE_NUMBER_VERSION_FULL = PAGE_NUMBER_VERSION + (
@@ -18,7 +18,6 @@ TALNUMSTACK_REALISE = ""
 TALNUMSTACK_VERSION_FULL = TALNUMSTACK_VERSION + (
     (" " + TALNUMSTACK_REALISE) if TALNUMSTACK_REALISE else ""
 )
-
 
 
 """PAGENUMBER, cambios en esta versión: 1.2
@@ -87,7 +86,13 @@ añadido guias a pagenumer
 """PAGENUMBER, cambios en esta versión: 2.10 beta
 migrado a flet 1.0
 """
+"""PAGENUMBER, cambios en esta versión: 2.11 beta
+creado filtro de fuentes en numeros y vt.
+"""
 
+"""PAGENUMBER, cambios en esta versión: 2.12 beta.
+Arreglado introduccion de numeros en 'Fin'
+"""
 LANGUAGE_NAMES = {"es": "Español", "en": "English", "cat": "Català"}
 
 
@@ -268,6 +273,7 @@ I18N: Dict[str, Dict[str, str]] = {
         "Close app": "Cerrar app",
         "Please close the app to apply the language change": "Cierre la aplicación para aplicar el cambio de idioma.",
         "Limpiando temporales y cerrando la app": "Limpiando temporales y cerrando la app",
+        "Limpiar filtro": "Limpiar filtro",
         "Se están limpiando los archivos temporales.": "Se están limpiando los archivos temporales.",
         "La aplicación se cerrará en unos segundos.": "La aplicación se cerrará en unos segundos.",
         "Imponer páginas": "Imponer páginas",
@@ -407,6 +413,7 @@ I18N: Dict[str, Dict[str, str]] = {
         "Eliminar tipos de letra de preferencias": "Eliminar tipos de letra de preferencias",
         "Estados de Checks de Trazado": "Estados de Checks de Trazado",
         "Familia": "Familia",
+        "Filtrar fuentes:": "Filtrar fuentes:",
         "Generar PDF": "Generar PDF",
         "Generar PDF y guardar": "Generar PDF y guardar",
         "Grosor Pt.": "Grosor Pt.",
@@ -1385,6 +1392,7 @@ I18N: Dict[str, Dict[str, str]] = {
         "Eliminar tipos de letra de preferencias": "Delete font preferences",
         "Estados de Checks de Trazado": "Layout Checks Status",
         "Familia": "Family",
+        "Filtrar fuentes:": "Filter fonts:",
         "Generar PDF": "Generate PDF",
         "Generar PDF y guardar": "Generate and save PDF",
         "Grosor Pt.": "Weight Pt.",
@@ -1750,6 +1758,7 @@ I18N: Dict[str, Dict[str, str]] = {
         "Cerrar app": "Close app",
         "Please close the app to apply the language change": "Please close the app to apply the language change.",
         "Limpiando temporales y cerrando la app": "Cleaning temporary files and closing the app",
+        "Limpiar filtro": "Clear filter",
         "Se están limpiando los archivos temporales.": "Temporary files are being cleaned.",
         "La aplicación se cerrará en unos segundos.": "The app will close in a few seconds.",
         "Posición inicial números:": "Initial number position:",
@@ -2360,6 +2369,7 @@ I18N: Dict[str, Dict[str, str]] = {
         "Eliminar tipos de letra de preferencias": "Eliminar tipus de lletra de preferències",
         "Estados de Checks de Trazado": "Estat de verificacions de traçat",
         "Familia": "Família",
+        "Filtrar fuentes:": "Filtrar fonts:",
         "Generar PDF": "Generar PDF",
         "Generar PDF y guardar": "Generar i desar PDF",
         "Grosor Pt.": "Gruix Pt.",
@@ -2724,6 +2734,7 @@ I18N: Dict[str, Dict[str, str]] = {
         "Cerrar app": "Tancar app",
         "Please close the app to apply the language change": "Si us plau, tanqueu l'app per aplicar el canvi d'idioma.",
         "Limpiando temporales y cerrando la app": "Netejant els temporals i tancant l'aplicació",
+        "Limpiar filtro": "Netejar filtre",
         "Se están limpiando los archivos temporales.": "S'estan netejant els fitxers temporals.",
         "La aplicación se cerrará en unos segundos.": "L'aplicació es tancarà en uns segons.",
         "Posición inicial números:": "Posició inicial números:",
