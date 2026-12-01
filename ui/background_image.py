@@ -101,6 +101,18 @@ def _unit_abbr(unit_key: str) -> str:
     }.get(unit_key, str(unit_key))
 
 
+def _show_pdf_open_error_dialog(page: ft.Page):
+    """Diálogo de error al no poder abrir/leer un PDF (contraseña, dañado o cerrado)."""
+    dlg_error = ft.AlertDialog(
+        title=ft.Text(t("No se pudo abrir el PDF")),
+        content=ft.Text(t("El PDF está protegido con contraseña o no se pudo abrir.")),
+        actions=[
+            ft.TextButton(t("Cerrar"), on_click=lambda e: page.pop_dialog())
+        ],
+    )
+    page.show_dialog(dlg_error)
+
+
 class PDFPageSelector:
     """
     Diálogo para seleccionar una página de un archivo PDF con previsualización
@@ -115,6 +127,11 @@ class PDFPageSelector:
         self.unit_getter = unit_getter
 
         self.doc = fitz.open(pdf_path)
+        # PDF cifrado: fitz.open no falla, pero load_page sí ("document closed or
+        # encrypted"). Rechazar antes de construir el diálogo.
+        if self.doc.needs_pass and not self.doc.authenticate(""):
+            self.doc.close()
+            raise ValueError("PDF protegido con contraseña")
         self.total_pages = len(self.doc)
         self.current_page_idx = 0
 
@@ -376,7 +393,10 @@ class PDFPageSelector:
 
     def _on_cancel(self, e):
         self.dialog.open = False
-        self.doc.close()
+        try:
+            self.doc.close()
+        except Exception:
+            pass
         self.page.update()
 
     def _on_accept(self, e):
@@ -420,6 +440,17 @@ class PDFPageSelector:
 
             if self.on_selected:
                 self.on_selected(self.current_page_idx, boxes)
+        except Exception as ex:
+            # Carrera de handlers (thread pool de Flet: doble clic en "Seleccionar"
+            # o "Cancelar"+"Seleccionar" cierran el doc bajo los pies) o PDF dañado:
+            # loguear y mostrar diálogo en vez de crashear.
+            print(f"[IMAGE] Error aceptando página PDF: {ex}")
+            try:
+                self.doc.close()
+            except Exception:
+                pass
+            self.page.update()
+            _show_pdf_open_error_dialog(self.page)
         finally:
             self._accepting = False
 
@@ -1805,12 +1836,17 @@ class BackgroundImageManager:
     def _handle_pdf_selection(self, path):
         """Inicia el flujo para selección de página PDF"""
         print(f"[IMAGE] Iniciando flujo PDF para {path}")
-        selector = PDFPageSelector(
-            self.page,
-            path,
-            on_selected=self._on_pdf_page_selected,
-            unit_getter=self.unit_getter,
-        )
+        try:
+            selector = PDFPageSelector(
+                self.page,
+                path,
+                on_selected=self._on_pdf_page_selected,
+                unit_getter=self.unit_getter,
+            )
+        except Exception as e:
+            print(f"[IMAGE] Error abriendo PDF: {e}")
+            _show_pdf_open_error_dialog(self.page)
+            return
         selector.show()
 
     def _on_pdf_page_selected(self, page_idx, boxes):

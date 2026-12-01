@@ -2,9 +2,10 @@
 Aplicación principal de PageNumber
 """
 
-import flet as ft
-import sys
 import os
+import sys
+
+import flet as ft
 
 # el path se ajustará antes de importar módulos PageNumber
 try:
@@ -26,12 +27,12 @@ if not _PRINT_DEBUG:
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # internacionalización (usar el reexport de PageNumber)
-from resource_path import get_resource_path
 from i18n import t
+from resource_path import get_resource_path
 
 # Configurar logger de errores DESPUÉS de configurar el path
 try:
-    from utils.error_logger import setup_error_logger, install_exception_handler
+    from utils.error_logger import install_exception_handler, setup_error_logger
     setup_error_logger()
     install_exception_handler()
     print("[LOGGER] Logger de errores iniciado correctamente")
@@ -45,9 +46,9 @@ except Exception as e:
 from color_design import (
     FONDO_APP,
     TEXTO_COLOR_GENERICO,
-    tema_flet,
-    definir_constantes_color,
     actualizar_colores,
+    definir_constantes_color,
+    tema_flet,
 )
 
 # MainScreen import deferred until after loading preferences/language
@@ -66,8 +67,8 @@ async def main(page: ft.Page):
 
     # Cargar idioma guardado en preferencias (si existe) y aplicarlo antes de construir UI
     try:
+        from i18n import get_lang, set_language
         from utils.preferences import get_preference
-        from i18n import set_language, get_lang
         lang_pref = get_preference('language', None)
         print(f"[LANG] Preferencia leída: {lang_pref!r}")
         if lang_pref:
@@ -77,7 +78,7 @@ async def main(page: ft.Page):
             except Exception as exc:
                 print(f"[LANG] Error en set_language: {exc}")
         else:
-            print(f"[LANG] No había preferencia de idioma guardada")
+            print("[LANG] No había preferencia de idioma guardada")
     except Exception as exc:
         import traceback
         print(f"[LANG] Error cargando preferencia: {exc}")
@@ -85,10 +86,7 @@ async def main(page: ft.Page):
 
     # Importar M,las traducciones
     # aplicadas se reflejen correctamente en todos los textos importados.
-    try:
-        from ui.main_screen import MainScreen
-    except Exception:
-        raise
+    from ui.main_screen import MainScreen
 
     # Configurar página
     page.title = t("PageNumber - Sin título")
@@ -118,7 +116,7 @@ async def main(page: ft.Page):
     print(f"[DBG] theme.co_scheme.OS={page.theme.color_scheme.on_surface if page.theme else None}")
     print(f"[DBG] theme.co_scheme.S={page.theme.color_scheme.surface if page.theme else None}")
     
-    # Configurar tamaño de ventana (compatible con TalNumStack)
+    # Configurar tamaño de ventana
     page.window.width = 1470
     page.window.height = 860
     page.window.min_width = 1470
@@ -153,8 +151,9 @@ async def main(page: ft.Page):
 
     # Registrar en `page.fonts` los TTF extraídos presentes en la caché
     try:
-        from utils import font_cache
         from pathlib import Path
+
+        from utils import font_cache
 
         base = font_cache.get_config_dir()
         cache = font_cache.load_cache(base) or {}
@@ -182,8 +181,9 @@ async def main(page: ft.Page):
     
     # Registrar fuentes OCR para EAN-13
     try:
-        from utils.preferences import get_config_dir as _get_config_dir
         import shutil
+
+        from utils.preferences import get_config_dir as _get_config_dir
         
         ean13_dir = _get_config_dir() / "ean13_fonts"
         ean13_dir.mkdir(parents=True, exist_ok=True)
@@ -220,6 +220,38 @@ async def main(page: ft.Page):
     page.update()
 
 
+def _dump_client_entitlements(bundle):
+    """Vuelca a un temporal los entitlements actuales del bundle; None si no hay.
+
+    `codesign --force` SIN `--entitlements` borra los que ya había, y sin
+    com.apple.security.files.user-selected.read-write el file_picker del
+    cliente Flutter revienta con PlatformException(ENTITLEMENT_NOT_FOUND).
+    Peor: flet pack copia el cliente de ~/.flet/client/, así que un re-firmado
+    sin entitlements acaba en el tar empaquetado y el fallo se vuelve permanente.
+    """
+    import subprocess
+    import tempfile
+
+    try:
+        r = subprocess.run(
+            ["codesign", "-d", "--entitlements", ":-", "--xml", str(bundle)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            check=False,
+        )
+    except Exception:
+        return None
+    xml = r.stdout if r.returncode == 0 else ""
+    i = xml.find("<?xml")
+    if i < 0:
+        return None
+    fd, path = tempfile.mkstemp(prefix="flet-ents-", suffix=".plist")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(xml[i:])
+    return path
+
+
 def _heal_flet_client_cache() -> bool:
     """Garantiza que el cliente cacheado se llama PageNumber (nunca Flet).
 
@@ -240,9 +272,9 @@ def _heal_flet_client_cache() -> bool:
     """
     try:
         import builtins
+        import plistlib
         import shutil
         import subprocess
-        import plistlib
         import time
 
         from flet_desktop import ensure_client_cached, find_macos_app_bundle
@@ -268,6 +300,9 @@ def _heal_flet_client_cache() -> bool:
                 bundle = find_macos_app_bundle(cache_dir)
                 instalado = True
             elif bundle is not None:
+                # Volcar los entitlements ANTES de tocar nada: el re-firmado
+                # los borraría y el file_picker dejaría de poder abrir diálogos.
+                ents_path = _dump_client_entitlements(bundle)
                 renombrado = bundle.parent / "PageNumber.app"
                 bundle.rename(renombrado)
                 bundle = renombrado
@@ -279,10 +314,12 @@ def _heal_flet_client_cache() -> bool:
                 pl["CFBundleIdentifier"] = "com.japr.pagenumber"
                 with open(plist_path, "wb") as f:
                     plistlib.dump(pl, f)
-                subprocess.run(
-                    ["codesign", "--force", "--deep", "-s", "-", str(bundle)],
-                    check=False,
-                )
+                cmd = ["codesign", "--force", "--deep", "-s", "-"]
+                if ents_path:
+                    cmd += ["--entitlements", ents_path]
+                subprocess.run([*cmd, str(bundle)], check=False)
+                if ents_path:
+                    os.remove(ents_path)
                 builtins.print(f"[FLET] Cliente renombrado a {bundle.name} (dev)")
                 instalado = True
 

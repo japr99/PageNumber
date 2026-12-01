@@ -32,5 +32,6 @@ screeninfo==0.8.1
 comtypes==1.2.0
 pywin32==312
 six==1.17.0
-# Build (solo .bat + PageNumberWin.spec + CI de Windows; PyInstaller va ad-hoc)
+# Build (solo .bat + PageNumberWin.spec + CI de Windows)
+pyinstaller
 pyinstaller_versionfile==3.1.0

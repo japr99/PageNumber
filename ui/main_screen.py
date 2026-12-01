@@ -545,6 +545,8 @@ class MainScreen:
         # Conectar callbacks de barcodes
         self.barcode_ui_manager.on_barcode_modified = self._on_barcode_modified
         self.barcode_ui_manager.on_project_modified = self._mark_modified
+        # Cambios de guías de posición (crear/mover/borrar) → proyecto modificado
+        self.interactive_viewer.on_guide_modified = self._mark_modified
         self.barcode_ui_manager.on_excel_cleared = self._on_excel_cleared
         self.barcode_ui_manager.on_excel_reloaded = self._recalculate_pdf417_heights
         self.interactive_viewer.on_barcode_double_click_callback = (
@@ -3160,6 +3162,7 @@ class MainScreen:
                 self.btn_toggle_guides_magnetic_compact.update()
             except Exception:
                 pass
+            self._mark_modified()
         except Exception as ex:
             print(f"[ERROR] Toggle guides magnetic failed: {ex}")
 
@@ -3190,6 +3193,7 @@ class MainScreen:
                 self.btn_toggle_guides_visibility_compact.update()
             except Exception:
                 pass
+            self._mark_modified()
         except Exception as ex:
             print(f"[ERROR] Toggle guides visibility failed: {ex}")
 
@@ -3215,8 +3219,57 @@ class MainScreen:
                 self.btn_toggle_guides_lock_compact.update()
             except Exception:
                 pass
+            self._mark_modified()
         except Exception as ex:
             print(f"[ERROR] Toggle guides lock failed: {ex}")
+
+    def _sync_guide_toggle_buttons(self):
+        """Pinta el trío de botones de guías (magnético/visibilidad/bloqueo)
+        desde los flags actuales de position_guides (tras carga o reset)."""
+        pg = getattr(self, "position_guides", None)
+        if pg is None:
+            return
+        try:
+            states = (
+                (
+                    self.btn_toggle_guides_magnetic_compact,
+                    bool(pg.snap_active),
+                    ft.Icons.COMPRESS_OUTLINED,
+                ),
+                (
+                    self.btn_toggle_guides_visibility_compact,
+                    bool(pg.show),
+                    ft.Icons.POWER_SETTINGS_NEW
+                    if pg.show
+                    else ft.Icons.POWER_OFF,
+                ),
+                (
+                    self.btn_toggle_guides_lock_compact,
+                    bool(pg.locked),
+                    ft.Icons.LOCK_OUTLINED if pg.locked else ft.Icons.LOCK_OPEN,
+                ),
+            )
+            for btn, active, icon in states:
+                btn.content = ft.Icon(
+                    icon,
+                    size=16,
+                    color=(
+                        BOTONES_GENERICOS_TEXTO_COLOR
+                        if active
+                        else TEXTOS_FASE_1_COLOR
+                    ),
+                )
+                btn.bgcolor = (
+                    BOTONES_GENERICOS_OVERLAY_COLOR
+                    if active
+                    else FONDO_TEXTFIELDS_COLOR
+                )
+                try:
+                    btn.update()
+                except Exception:
+                    pass
+        except Exception as ex:
+            print(f"[ERROR] Sync guide toggle buttons failed: {ex}")
 
     def _fmt_mm(self, value_mm: float, unit: str = None) -> str:
         """Formatea un valor en mm a una unidad con decimales fijos (2; 3 en pulgadas)."""
@@ -10571,6 +10624,16 @@ class MainScreen:
         # Limpiar posiciones en ambas caras
         self.positions = {"CARA": {}, "DORSO": {}}
 
+        # Limpiar guías de posición del proyecto anterior + flags a defaults
+        _pg = getattr(self, "position_guides", None)
+        if _pg is not None:
+            _pg.load_face("CARA", [])
+            _pg.load_face("DORSO", [])
+            _pg.set_show(True)
+            _pg.set_snap_all(True)
+            _pg.set_locked_all(False)
+            self._sync_guide_toggle_buttons()
+
         # Limpiar Excel cargado
         self.excel_manager.clear()
 
@@ -11258,6 +11321,15 @@ class MainScreen:
         import copy
         from dataclasses import asdict
 
+        _pg = getattr(self, "position_guides", None)
+        guides_snapshot = {
+            "CARA": _pg.serialize("CARA") if _pg else [],
+            "DORSO": _pg.serialize("DORSO") if _pg else [],
+            "show": bool(_pg.show) if _pg else True,
+            "snap_active": bool(_pg.snap_active) if _pg else True,
+            "locked": bool(_pg.locked) if _pg else False,
+        }
+
         return {
             "global_settings": copy.deepcopy(self.global_settings),
             "page_width_mm": self.page_width_mm,
@@ -11283,6 +11355,7 @@ class MainScreen:
             "text_styles": [asdict(p) for p in self.text_style_manager.profiles],
             "bg_CARA": self.background_image_managers["CARA"].get_image_config(),
             "bg_DORSO": self.background_image_managers["DORSO"].get_image_config(),
+            "guides": guides_snapshot,
         }
 
     def _mark_modified(self):
@@ -11380,6 +11453,18 @@ class MainScreen:
                 or self.global_settings.get("reverse", False) != False
             )
 
+            # Verificar guías de posición (o sus flags distintos del default)
+            _pg = getattr(self, "position_guides", None)
+            has_guides = bool(
+                _pg
+                and (
+                    _pg.total_count() > 0
+                    or not _pg.show
+                    or not _pg.snap_active
+                    or _pg.locked
+                )
+            )
+
             was_modified = self.project_modified
             self.project_modified = (
                 has_positions
@@ -11388,6 +11473,7 @@ class MainScreen:
                 or has_size_change
                 or has_bleed_change
                 or has_config_change
+                or has_guides
             )
 
             if was_modified != self.project_modified:
@@ -11769,6 +11855,18 @@ class MainScreen:
         # Excel: guardar siempre si hay Excel cargado
         if self.excel_manager.is_loaded:
             project_data["excel_path"] = self.excel_manager.filepath
+
+        # Guías de posición: por cara + flags genéricos. Siempre se guarda la
+        # clave (aunque esté vacía); archivos viejos sin ella cargan vacías.
+        _pg = getattr(self, "position_guides", None)
+        if _pg is not None:
+            project_data["guides"] = {
+                "CARA": _pg.serialize("CARA"),
+                "DORSO": _pg.serialize("DORSO"),
+                "show": bool(_pg.show),
+                "snap_active": bool(_pg.snap_active),
+                "locked": bool(_pg.locked),
+            }
 
         # Convertir a JSON string
         json_string = json.dumps(project_data, ensure_ascii=False)
@@ -12781,6 +12879,20 @@ class MainScreen:
         self.face_settings["DORSO"] = dorso_data.get(
             "face_settings", self.face_settings["DORSO"]
         )
+
+        # Cargar guías de posición (retrocompatible: sin clave → vacías).
+        # `load_face` delega en `set_guides`, que es defensivo y recalcula ids.
+        _pg = getattr(self, "position_guides", None)
+        if _pg is not None:
+            _guides_raw = project_data.get("guides", {})
+            if not isinstance(_guides_raw, dict):
+                _guides_raw = {}
+            _pg.load_face("CARA", _guides_raw.get("CARA", []))
+            _pg.load_face("DORSO", _guides_raw.get("DORSO", []))
+            _pg.set_show(bool(_guides_raw.get("show", True)))
+            _pg.set_snap_all(bool(_guides_raw.get("snap_active", True)))
+            _pg.set_locked_all(bool(_guides_raw.get("locked", False)))
+            self._sync_guide_toggle_buttons()
 
         # v2: expandir datos de perfil inline en posiciones
         if version >= (2, 0):

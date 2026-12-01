@@ -424,6 +424,9 @@ class InteractiveViewer:
 
         # Guías de posición (inyectadas por main_screen).
         self.position_guides = None
+        # Callback al terminar un gesto de guías (crear/mover/borrar). Main lo
+        # apunta a `_mark_modified` (mismo patrón que on_project_modified).
+        self.on_guide_modified = None
         # Cara cuyas guías se dibujan/interactúan (CARA/DORSO).
         # Property viva: cuando main inyecta `_get_guides_face_fn` (mismo patrón que
         # `get_current_face_fn` de los managers de numeradora), la cara se consulta
@@ -1295,6 +1298,9 @@ class InteractiveViewer:
         pg = self.position_guides
         face = getattr(self, "_dragging_guide_face", "CARA")
         gid = self._dragging_guide_id
+        # Solo hubo cambio si se movió (_drag_guide) o se borró al soltar.
+        # Un clic sobre una guía bloqueada no marca el proyecto como modificado.
+        changed = self._gesture_moved
         if pg is not None and gid is not None:
             guide = pg.guide_at(face, gid)
             _cs = getattr(self, "corner_size", 0)
@@ -1305,9 +1311,21 @@ class InteractiveViewer:
                 )
                 if over_ruler:
                     pg.delete_guide(face, gid)
+                    changed = True
         self._dragging_guide_id = None
         self._dragging_guide_face = None
         self._redraw_all(force=True)
+        if changed:
+            self._notify_guide_modified()
+
+    def _notify_guide_modified(self):
+        """Avisa a main_screen de que las guías cambiaron (una vez por gesto)."""
+        cb = self.on_guide_modified
+        if cb is not None:
+            try:
+                cb()
+            except Exception as ex:
+                print(f"[ERROR] on_guide_modified callback: {ex}")
 
     def _on_gesture_update(self, e):
         """Actualiza durante drag de elemento o pan global"""
@@ -5016,6 +5034,8 @@ class InteractiveViewer:
         self._dragging_guide_id = None
         self._dragging_guide_face = None
         self._redraw_all(force=True)
+        # Creación (o creación+borrado): el modelo de guías cambió.
+        self._notify_guide_modified()
 
     def _redraw_rulers(self):
         """Redibuja las reglas con el zoom actual"""

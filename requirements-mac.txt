@@ -9,7 +9,10 @@ charset-normalizer==3.4.4
 # y rebuild del instalador (./build_flet_pagenumber_mac.sh). El cliente se crea solo:
 # ~/.flet/client/flet-desktop-full-<versión>_pagenumber (etiqueta la fija flet_pack_plain_client_cache_patch.py).
 flet==1.0.1
+flet-cli==1.0.1
 flet-desktop==1.0.1
+# flet pack lo necesita; y flet_cli.__pyinstaller importa PyInstaller al cargar.
+pyinstaller
 fonttools==4.61.1
 freetype-py==2.5.1
 h11==0.16.0
