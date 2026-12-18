@@ -3925,7 +3925,9 @@ def _subset_one_batch(bp: str) -> str:
     _t0 = _time.monotonic()
     bdoc = fitz.open(bp)
     try:
-        bdoc.subset_fonts()
+        # fallback=True (fontTools): el subset nativo de MuPDF corrompe CFF
+        # compuestas (TrajanPro OTF → glifo L roto en el PDF final).
+        bdoc.subset_fonts(fallback=True)
         # Rápido: sin garbage ni deflate (el save final ya compacta).
         _tmp = bp + ".subset.tmp"
         bdoc.save(_tmp, garbage=0, deflate=False, clean=False)
@@ -4807,7 +4809,9 @@ def generar_pdf_numerado(
 
         if enable_subset_fonts and _need_final_subset:
             try:
-                doc_final.subset_fonts()
+                # fallback=True (fontTools): el subset nativo de MuPDF corrompe
+                # CFF compuestas (TrajanPro OTF → glifo L roto en el PDF final).
+                doc_final.subset_fonts(fallback=True)
             except Exception as e_subset:
                 if _PRINT_DEBUG:
                     print(f"[BATCH][WARN] subset_fonts falló: {e_subset}")
@@ -5128,7 +5132,9 @@ def merge_pdfs(
             )
             if garbage >= 2:
                 try:
-                    final_doc.subset_fonts()
+                    # fallback=True (fontTools): el subset nativo de MuPDF
+                    # corrompe CFF compuestas (glifos rotos, p.ej. L de TrajanPro).
+                    final_doc.subset_fonts(fallback=True)
                 except Exception as exc:
                     logger.warning("[MERGE][WARN] subset_fonts falló: %s", exc)
             if _PRINT_DEBUG:

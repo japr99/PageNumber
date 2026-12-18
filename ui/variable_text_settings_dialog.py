@@ -1345,6 +1345,15 @@ class VariableTextProfileManager:
         for item in self._font_family_list.content.controls:
             if isinstance(item, ft.Container) and isinstance(item.content, ft.Text):
                 is_selected = item.content.value == self.current_profile.font_family
+                # Los items llevan key explícita (font_family_*) y al cambiar de
+                # perfil la lista se reconcilia con frozen=True (misma key, otro
+                # objeto) → el runtime marca item._frozen y Prop.__set__ lanza
+                # "Frozen controls cannot be updated". Quitar el marcador antes
+                # de mutar (patrón del propio Flet en use_dialog.py).
+                if hasattr(item, "_frozen"):
+                    del item._frozen
+                if hasattr(item.content, "_frozen"):
+                    del item.content._frozen
                 item.bgcolor = (
                     FONDO_CALCULO_FASE_1 if is_selected else FONDO_TEXTFIELDS_COLOR
                 )

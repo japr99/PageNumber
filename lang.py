@@ -6,7 +6,7 @@ Contiene el diccionario de traducciones y la función de consulta `t()`.
 from typing import Any
 
 # Version numbers (editar aquí para cambiar solo el número de versión)
-PAGE_NUMBER_VERSION = "2.13"
+PAGE_NUMBER_VERSION = "3.14"
 PAGE_NUMBER_REALISE = "Beta"
 # Sufijo de versión para mostrar en la info de la app: " Beta" solo si hay realise.
 PAGE_NUMBER_VERSION_FULL = PAGE_NUMBER_VERSION + (
@@ -90,6 +90,13 @@ Arreglado introduccion de numeros en 'Fin'
 """PAGENUMBER, cambios en esta versión: 2.13 beta.
 131 arreglado error de carga de pdf si esta bloqueado el archivo
 132 arreglado el guardado del estado de las guias en el trabajo."""
+
+
+"""PAGENUMBER, cambios en esta versión: 3.14 beta.
+134
+- arreglado glifo roto (letra L) en el pdf exportado con fuentes tipo trajan pro: subset_fonts ahora usa fallback (fonttools)
+- arreglado error 'Frozen controls cannot be updated' al cambiar de perfil tras cambiar el tipo de letra
+- arreglado error 'Dialog is already opened' al reabrir el selector de color de un perfil."""
 
 
 

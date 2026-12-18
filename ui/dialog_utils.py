@@ -49,6 +49,31 @@ def purge_stale_dialog(page, dialog) -> None:
             stack.remove(dialog)
     except Exception:
         pass
+
+
+def safe_show_dialog(page, dialog) -> None:
+    """Muestra `dialog` de forma idempotente: si ya está en la pila, no re-lanza.
+
+    Flet 1.0 `show_dialog` lanza RuntimeError("Dialog is already opened") si la
+    instancia sigue en la pila (p.ej. el picker Flutter todavía no ha procesado
+    un pop_dialog previo). En ese caso basta con un update del stack.
+    """
+    if dialog is None or page is None:
+        return
+    try:
+        stack = page._dialogs.controls
+    except Exception:
+        stack = None
+    if stack is not None and dialog in stack:
+        try:
+            page._dialogs.update()
+        except Exception:
+            try:
+                page.update()
+            except Exception:
+                pass
+        return
+    page.show_dialog(dialog)
 from color_design import (
     TEXTO_COLOR_GENERICO,
     FONDO_ALERT_DIALOG,

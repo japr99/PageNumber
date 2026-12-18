@@ -991,6 +991,15 @@ class TextStyleManager:
                 if isinstance(control, ft.Container):
                     text_widget = control.content
                     if isinstance(text_widget, ft.Text):
+                        # Items con key explícita (font_family_*): al cambiar de
+                        # perfil se reconcilian con frozen=True → el runtime marca
+                        # _frozen y mutar lanza "Frozen controls cannot be
+                        # updated". Quitar el marcador antes de mutar (patrón del
+                        # propio Flet en use_dialog.py).
+                        if hasattr(control, "_frozen"):
+                            del control._frozen
+                        if hasattr(text_widget, "_frozen"):
+                            del text_widget._frozen
                         is_selected = (
                             text_widget.value == self.current_style.font_family
                         )
@@ -1774,6 +1783,12 @@ class TextStyleManager:
         if self.font_family_list and hasattr(self.font_family_list, "content"):
             for item in self.font_family_list.content.controls:
                 if isinstance(item, ft.Container) and isinstance(item.content, ft.Text):
+                    # Strip de _frozen: ver _load_style_to_ui (items con key
+                    # reconciliados como frozen por el runtime de Flet 1.0).
+                    if hasattr(item, "_frozen"):
+                        del item._frozen
+                    if hasattr(item.content, "_frozen"):
+                        del item.content._frozen
                     is_selected = item.content.value == family
                     item.bgcolor = (
                         FONDO_CALCULO_FASE_1 if is_selected else FONDO_TEXTFIELDS_COLOR

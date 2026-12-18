@@ -1135,8 +1135,11 @@ class ColorPickerDialog:
 
         self._update_swatches_display()
 
-        # Abrir encima del padre (el padre sigue abierto debajo)
-        from ui.dialog_utils import purge_stale_dialog
+        # Abrir encima del padre (el padre sigue abierto debajo).
+        # safe_show_dialog: si el pop_dialog previo aún no se ha procesado en el
+        # stack, la instancia sigue "open" y show_dialog lanzaría
+        # RuntimeError("Dialog is already opened") → basta con un update.
+        from ui.dialog_utils import purge_stale_dialog, safe_show_dialog
 
         purge_stale_dialog(self.page, self.dialog)
-        self.page.show_dialog(self.dialog)
+        safe_show_dialog(self.page, self.dialog)
